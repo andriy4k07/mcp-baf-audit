@@ -72,6 +72,11 @@ def _utc_now_iso_ms() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+def _private_opener(path: str, flags: int) -> int:
+    """Новый журнал (в т.ч. после ротации) — 0600 независимо от umask процесса."""
+    return os.open(path, flags, 0o600)
+
+
 class AuditWriter:
     """JSONL-журнал аудита с общим конвертом записи.
 
@@ -221,7 +226,7 @@ class AuditWriter:
             try:
                 os.makedirs(self._dir, exist_ok=True)
                 self._rotate_if_needed()
-                with open(self._path, "a", encoding="utf-8") as f:
+                with open(self._path, "a", encoding="utf-8", opener=_private_opener) as f:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
             except OSError as exc:
                 logger.warning(
