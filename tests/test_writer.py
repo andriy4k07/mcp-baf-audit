@@ -1,6 +1,11 @@
 """Тесты JSONL-writer'а аудита: схема, сессия/seq, ротация, редакция."""
 
 import json
+import os
+import stat
+import sys
+
+import pytest
 
 from mcp_baf_audit import (
     DEFAULT_AUDIT_ARCHIVES,
@@ -113,6 +118,22 @@ def test_rotates_by_size_and_prunes_archives(tmp_path):
     current = read_events(tmp_path / "audit.log")
     assert all(e["event"] == "bulk" for e in current)
     assert (tmp_path / "audit.log").stat().st_size < 1 << 20
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-права")
+def test_new_and_rotated_log_files_are_private(tmp_path):
+    old = os.umask(0o022)  # umask по умолчанию дал бы 0644
+    try:
+        w = make_writer(tmp_path, max_bytes=1 << 20, backups=1)
+        w.write("first")
+        assert stat.S_IMODE((tmp_path / "audit.log").stat().st_mode) == 0o600
+        for _ in range(20):  # ~1.3 MiB -> ротация и новый audit.log
+            w.write("bulk", data="x" * 65536)
+    finally:
+        os.umask(old)
+    assert list(tmp_path.glob("audit-*.log"))
+    for f in tmp_path.glob("audit*.log"):
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600, f
 
 
 def test_swallows_io_errors(tmp_path):
